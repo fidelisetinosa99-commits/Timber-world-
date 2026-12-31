@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Timber World</title>
+<style>
+body{margin:0;overflow:hidden;font-family:Arial}
+#hud{position:fixed;top:10px;left:10px;background:#000a;color:#fff;padding:10px;border-radius:10px;z-index:2}
+#chat{position:fixed;left:10px;bottom:10px;width:65%;z-index:2}
+#msgs{background:#0008;color:#fff;height:80px;overflow:auto;padding:6px}
+#chop{position:fixed;right:20px;bottom:80px;width:80px;height:80px;border-radius:50%;z-index:2}
+#joy{position:fixed;right:20px;bottom:180px;z-index:2;text-align:center}
+button{padding:12px}
+input{width:70%;padding:11px}
+</style>
+</head>
+<body>
+<div id="hud">Timber World<br><span id="info">Connecting...</span></div>
+<div id="chat"><div id="msgs"></div><input id="text" placeholder="Message"><button onclick="sendChat()">Send</button></div>
+<button id="chop">🪓<br>CHOP</button>
+<div id="joy"><button data-k="w">▲</button><br><button data-k="a">◀</button><button data-k="s">▼</button><button data-k="d">▶</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket=io();
+const playerName=prompt('Your name')||'Player';
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87ceeb);
+const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,500);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.AmbientLight(0xffffff,.9));
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(120,120),new THREE.MeshLambertMaterial({color:0x3f9e4d}));
+ground.rotation.x=-Math.PI/2;
+scene.add(ground);
+let myId,me={x:0,z:0,ry:0,coins:0};
+const players={},trees={},keys={};
+function makePlayer(p){
+const g=new THREE.Group();
+const body=new THREE.Mesh(new THREE.BoxGeometry(.8,1.4,.5),new THREE.MeshLambertMaterial({color:p.id===myId?0xffcc00:0x2266ff}));
+body.position.y=1.1;g.add(body);
+const head=new THREE.Mesh(new THREE.BoxGeometry(.55,.55,.55),new THREE.MeshLambertMaterial({color:0x8d5524}));
+head.position.y=2.1;g.add(head);
+g.position.set(p.x,0,p.z);scene.add(g);players[p.id]=g;
+}
+function makeTree(t){
+const g=new THREE.Group();
+const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.3,.4,2.5),new THREE.MeshLambertMaterial({color:0x7a4a21}));
+trunk.position.y=1.25;g.add(trunk);
+const leaves=new THREE.Mesh(new THREE.ConeGeometry(1.6,3.5,8),new THREE.MeshLambertMaterial({color:0x176b2c}));
+leaves.position.y=4;g.add(leaves);
+g.position.set(t.x,0,t.z);g.visible=t.hp>0;scene.add(g);trees[t.id]=g;
+}
+socket.on('connect',()=>socket.emit('setName',playerName));
+socket.on('init',d=>{
+myId=d.id;
+Object.values(d.players).forEach(makePlayer);
+d.trees.forEach(makeTree);
+info.textContent=playerName+' | Coins: 0';
+});
+socket.on('playerJoined',makePlayer);
+socket.on('playerMoved',p=>{if(players[p.id])players[p.id].position.set(p.x,0,p.z)});
+socket.on('playerUpdated',p=>{
+if(p.id===myId){me.coins=p.coins;info.textContent=playerName+' | Coins: '+p.coins}
+});
+socket.on('playerLeft',id=>{if(players[id])scene.remove(players[id])});
+socket.on('treeUpdated',t=>{if(trees[t.id])trees[t.id].visible=t.hp>0});
+socket.on('chat',m=>{
+msgs.innerHTML+='<div><b>'+m.name+':</b> '+m.text+'</div>';
+msgs.scrollTop=msgs.scrollHeight;
+});
+function sendChat(){
+if(text.value){socket.emit('chat',text.value);text.value=''}
+}
+chop.onclick=()=>{
+let best=null,bestDistance=4;
+Object.entries(trees).forEach(([id,g])=>{
+const d=Math.hypot(me.x-g.position.x,me.z-g.position.z);
+if(g.visible&&d<bestDistance){bestDistance=d;best=id}
+});
+if(best!==null)socket.emit('chop',Number(best));
+};
+addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.querySelectorAll('#joy button').forEach(b=>{
+b.ontouchstart=e=>{e.preventDefault();keys[b.dataset.k]=true};
+b.ontouchend=()=>keys[b.dataset.k]=false;
+});
+function loop(){
+requestAnimationFrame(loop);
+let moved=false;
+if(keys.w){me.z-=.15;moved=true}
+if(keys.s){me.z+=.15;moved=true}
+if(keys.a){me.x-=.15;moved=true}
+if(keys.d){me.x+=.15;moved=true}
+if(moved&&players[myId]){
+players[myId].position.set(me.x,0,me.z);
+socket.emit('move',me);
+}
+camera.position.set(me.x,10,me.z+13);
+camera.lookAt(me.x,1,me.z);
+renderer.render(scene,camera);
+}
+loop();
+</script>
+</body>
+</html>
